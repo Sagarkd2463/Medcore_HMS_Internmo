@@ -1,39 +1,37 @@
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 
-// Generate access token
 export const generateAccessToken = (user) => {
   return jwt.sign(
     {
-      id: user._id,
+      sub: user._id.toString(),
       role: user.role,
+      type: "access",
     },
     process.env.JWT_ACCESS_SECRET,
     {
-      expiresIn: process.env.ACCESS_TOKEN_EXPIRES,
+      expiresIn: process.env.ACCESS_TOKEN_EXPIRES || "15m",
     },
   );
 };
 
-// Generate refresh token
 export const generateRefreshToken = (user) => {
   return jwt.sign(
     {
-      id: user._id,
+      sub: user._id.toString(),
+      type: "refresh",
     },
     process.env.JWT_REFRESH_SECRET,
     {
-      expiresIn: process.env.REFRESH_TOKEN_EXPIRES,
+      expiresIn: process.env.REFRESH_TOKEN_EXPIRES || "7d",
     },
   );
 };
 
-// Hash refresh token
 export const hashToken = (token) => {
   return crypto.createHash("sha256").update(token).digest("hex");
 };
 
-// Generate both tokens
 export const generateTokenPair = (user) => {
   const accessToken = generateAccessToken(user);
   const refreshToken = generateRefreshToken(user);
