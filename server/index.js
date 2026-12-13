@@ -10,6 +10,13 @@ import authRoutes from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import hospitalRoutes from "./routes/hospitalRoutes.js";
 import patientRoutes from "./routes/patientRoutes.js";
+import doctorRoutes from "./routes/doctorRoutes.js";
+import departmentRoutes from "./routes/departmentRoutes.js";
+import appointmentRoutes from "./routes/appointmentRoutes.js";
+import medicalRecordRoutes from "./routes/medicalRecordRoutes.js";
+import prescriptionRoutes from "./routes/prescriptionRoutes.js";
+import labRoutes from "./routes/labRoutes.js";
+import pharmacyRoutes from "./routes/pharmacyRoutes.js";
 
 dotenv.config();
 
@@ -26,6 +33,13 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/hospitals", hospitalRoutes);
 app.use("/api/v1/patients", patientRoutes);
+app.use("/api/doctors", doctorRoutes);
+app.use("/api/departments", departmentRoutes);
+app.use("/api/appointments", appointmentRoutes);
+app.use("/api/medical-records", medicalRecordRoutes);
+app.use("/api/prescriptions", prescriptionRoutes);
+app.use("/api/lab", labRoutes);
+app.use("/api/pharmacy", pharmacyRoutes);
 
 const PORT = process.env.PORT || 3000;
 
