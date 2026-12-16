@@ -5,7 +5,9 @@ import User from "../model/User.js";
 import Patient from "../model/Patient.js";
 import Appointment from "../model/Appointment.js";
 import MedicalRecord from "../model/MedicalRecord.js";
+import Payment from "../model/Payment.js";
 import { randomUUID } from "crypto";
+import mongoose from "mongoose";
 
 export const generateNumber = (prefix) => {
   const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
@@ -13,7 +15,6 @@ export const generateNumber = (prefix) => {
   return `${prefix}-${date}-${randomUUID().slice(0, 8).toUpperCase()}`;
 };
 
-// GENERATE PATIENT CODE
 export const generatePatientCode = () => {
   const year = new Date().getFullYear();
 
@@ -595,4 +596,253 @@ export const verifyOrderAccess = async (order, actor, hospitalId) => {
   }
 
   throw Error("Access denied");
+};
+
+export const calculateItem = (item) => {
+  const subtotalPrice = item.quantity * item.unitPricePrice;
+
+  if (!Number.isSafeInteger(subtotalPrice)) {
+    throw new Error("Invoice amount exceeds supported range");
+  }
+
+  const discountPrice = item.discountPrice || 0;
+
+  if (discountPrice > subtotalPrice) {
+    throw new Error("Discount cannot exceed subtotal");
+  }
+
+  const taxableAmountPrice = subtotalPrice - discountPrice;
+
+  // Tax rate is expressed in basis points.
+  // 1800 basis points = 18%.
+  const taxRateBps = item.taxRateBps || 0;
+
+  const taxAmountPrice = Math.round((taxableAmountPrice * taxRateBps) / 10000);
+
+  const totalPrice = taxableAmountPrice + taxAmountPrice;
+
+  if (!Number.isSafeInteger(totalPrice)) {
+    throw new Error("Invoice total exceeds supported range");
+  }
+
+  return {
+    ...item,
+    subtotalPrice,
+    discountPrice,
+    taxableAmountPrice,
+    taxAmountPrice,
+    totalPrice,
+  };
+};
+
+export const getPatientForUser = async (userId, hospitalId) => {
+  const patient = await Patient.findOne({
+    userId,
+    hospitalId,
+    isDeleted: false,
+  });
+
+  if (!patient) {
+    throw new Error("Patient profile not found");
+  }
+
+  return patient;
+};
+
+export const validateInvoiceReferences = async ({
+  hospitalId,
+  patientId,
+  appointmentId,
+}) => {
+  const patient = await Patient.findOne({
+    _id: patientId,
+    hospitalId,
+    isDeleted: false,
+  });
+
+  if (!patient) {
+    throw new Error("Patient not found");
+  }
+
+  if (appointmentId) {
+    const appointment = await Appointment.findOne({
+      _id: appointmentId,
+      hospitalId,
+      patientId,
+    });
+
+    if (!appointment) {
+      throw new Error("Appointment not found for this patient");
+    }
+  }
+
+  return patient;
+};
+
+export const calculateInvoiceTotals = (items) => {
+  const subtotalPrice = items.reduce(
+    (sum, item) => sum + item.subtotalPrice,
+    0,
+  );
+
+  const discountTotalPrice = items.reduce(
+    (sum, item) => sum + item.discountPrice,
+    0,
+  );
+
+  const taxTotalPrice = items.reduce(
+    (sum, item) => sum + item.taxAmountPrice,
+    0,
+  );
+
+  const grandTotalPrice = items.reduce((sum, item) => sum + item.totalPrice, 0);
+
+  const totals = [
+    subtotalPrice,
+    discountTotalPrice,
+    taxTotalPrice,
+    grandTotalPrice,
+  ];
+
+  if (!totals.every(Number.isSafeInteger)) {
+    throw new Error("Invoice total exceeds supported range");
+  }
+
+  return {
+    subtotalPrice,
+    discountTotalPrice,
+    taxTotalPrice,
+    grandTotalPrice,
+  };
+};
+
+// Date range helper
+export const getDateRange = ({ from, to } = {}) => {
+  const now = new Date();
+
+  const start = from
+    ? new Date(from)
+    : new Date(now.getFullYear(), now.getMonth(), 1);
+
+  const end = to ? new Date(to) : now;
+
+  return {
+    $gte: start,
+    $lte: end,
+  };
+};
+
+// Get today's date range
+export const getTodayRange = () => {
+  const start = new Date();
+
+  start.setHours(0, 0, 0, 0);
+
+  const end = new Date(start);
+
+  end.setDate(end.getDate() + 1);
+
+  return {
+    $gte: start,
+    $lt: end,
+  };
+};
+
+// Get revenue statistics
+export const getRevenueSummary = async ({ hospitalId, dateRange }) => {
+  const [result] = await Payment.aggregate([
+    {
+      $match: {
+        hospitalId: new mongoose.Types.ObjectId(hospitalId),
+
+        status: {
+          $in: ["SUCCESS", "PARTIALLY_REFUNDED", "REFUNDED"],
+        },
+
+        paidAt: dateRange,
+      },
+    },
+    {
+      $group: {
+        _id: null,
+
+        totalCollectedPrice: {
+          $sum: "$amountPrice",
+        },
+
+        totalRefundedPrice: {
+          $sum: "$refundedAmountPrice",
+        },
+
+        totalPayments: {
+          $sum: 1,
+        },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+
+        totalCollectedPrice: 1,
+
+        totalRefundedPrice: 1,
+
+        netRevenuePaise: {
+          $subtract: ["$totalCollectedPrice", "$totalRefundedPrice"],
+        },
+
+        totalPayments: 1,
+      },
+    },
+  ]);
+
+  return (
+    result || {
+      totalCollectedPrice: 0,
+      totalRefundedPrice: 0,
+      netRevenuePrice: 0,
+      totalPayments: 0,
+    }
+  );
+};
+
+// Get appointment statistics
+export const getAppointmentStatistics = async ({ hospitalId, dateRange }) => {
+  const result = await Appointment.aggregate([
+    {
+      $match: {
+        hospitalId: new mongoose.Types.ObjectId(hospitalId),
+
+        appointmentDate: dateRange,
+      },
+    },
+    {
+      $group: {
+        _id: "$status",
+
+        count: {
+          $sum: 1,
+        },
+      },
+    },
+  ]);
+
+  const statistics = {
+    total: 0,
+    BOOKED: 0,
+    CONFIRMED: 0,
+    CHECKED_IN: 0,
+    IN_CONSULTATION: 0,
+    COMPLETED: 0,
+    CANCELLED: 0,
+    NO_SHOW: 0,
+  };
+
+  result.forEach((item) => {
+    statistics[item._id] = item.count;
+
+    statistics.total += item.count;
+  });
+
+  return statistics;
 };
